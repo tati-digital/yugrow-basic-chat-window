@@ -1,0 +1,1416 @@
+{
+  "info": {
+    "name": "AI Coach API (Firebase auth)",
+    "_postman_id": "ai-coach-api-v2-firebase",
+    "description": "# YuGrow AI Coach API\n\n**Maintained by:** YuGrow — matshidis@gmail.com\n\nComplete API collection for the YuGrow AI Coach backend — the service behind YuGrow's AI coaching experience. It exposes Firebase-authenticated endpoints for managing AI models, prompts and AI configs, personas and per-persona knowledge bases (RAG), runtime conversations, automatic per-message cost tracking, evaluations and safety escalations.\n\n## Quick start\n1. Open the collection's **Variables** tab and set `baseUrl` — `http://localhost:8116` for local or `https://ai-coach-dev.yugrow.co` for dev.\n2. (Optional) set `loginEmail` and `loginPassword` to your own YuGrow account. They default to the shared admin test user.\n3. Run **`01 Auth — Firebase login → Login (get Firebase ID token)`**. On success it automatically saves the Firebase **ID token** into the `idToken` collection variable (and your `uid`).\n4. Send any other request. The collection's pre-request script attaches `Authorization: Bearer {{idToken}}` for you — no manual header needed.\n5. ID tokens expire after ~1 hour. If requests start returning **401**, just re-run **Login** to refresh.\n\n## How authentication works\n- Auth is **Firebase ID-token** based — there are no server-side passwords, DRF tokens, or `/admin/users/` endpoints.\n- `POST /api/v1.0/admin/login/` takes `{ email, password }`, signs you in to Firebase, and returns `{ token, refreshToken, expiresIn, uid, email, roles, user }`. `token` is the ID token used as the Bearer credential everywhere else.\n- The backend verifies each token against Firebase's public certificates and reads the user's roles from the main app (`GET /users/{uid}/details`).\n- A request without a valid token gets **401**; a valid token without the required role gets **403**.\n\n## Roles & access\n- **ADMIN** — required for all admin-portal endpoints (AI models, prompts, configs, personas, knowledge bases, documents, analytics, conversation oversight, evaluations, safety).\n- **PREMIUM_USER** — required for the runtime conversation endpoints (create / send / stream / send-with-rag / submit-feedback). ADMIN is also accepted there.\n- Every endpoint requires a valid token; only **Login** and **Health** are public.\n\n## Good to know\n- **Ownership is automatic:** never send `owner_id` (or `uploaded_by_id` / `added_by_id`) in a body — the server derives it from your authenticated identity (the main-app `user.id`, a Mongo ObjectId string, not a UUID).\n- Create requests auto-capture the new resource's id into a collection variable (e.g. `aiModelId`, `promptVersionId`, `aiConfigId`, `personaId`, `kbId`), so later requests chain automatically.\n- Most secrets (`idToken`, `loginPassword`) are stored as Postman **secret** variables.\n\n## Authentication (Firebase) — reference\n\n- Login: `POST /api/v1.0/admin/login/` with `{ \"email\", \"password\" }`. The server signs the user in to Firebase and returns the Firebase **ID token** plus the user's roles (from the main app's `GET /users/{uid}/details`). The Login request stores the ID token in the `idToken` collection variable automatically.\n- Every authenticated request sends `Authorization: Bearer {{idToken}}` (added by the collection pre-request script).\n- The backend verifies the token against Firebase's public certs and enforces roles from the token's `roles` claim:\n  - **ADMIN** — required for all admin-portal endpoints (configs, prompts, models, KBs, analytics, conversation oversight, etc.).\n  - **PREMIUM_USER** — required for the runtime conversation endpoints (create / send / stream / send-with-rag / submit-feedback). ADMIN is also accepted there.\n- There are **no** server-side passwords, DRF tokens, or `/admin/users/` endpoints anymore.\n- **Every** endpoint requires a valid token (the default is now ADMIN-only); only Login and Health are public. The collection pre-request script adds `Authorization: Bearer {{idToken}}` to all requests automatically.\n- **Ownership is automatic:** `owner_id` (and `uploaded_by_id` / `added_by_id`) is never sent in request bodies — the server derives it from the authenticated user's main-app id (`GET /users/{uid}/details` → `user.id`, a Mongo ObjectId string, not a UUID).\n\n**Default config & default persona (new):**\n- An `AIConfig` can be marked default via `POST /api/v1.0/yugrow/ai-configs/{id}/set-default/`. Creating a conversation **without** `ai_config_id` uses that default config.\n- A `Persona` can be marked default (generic) via `POST /api/v1.0/yugrow/personas/{id}/set-default/`. KBs are organised per-persona (auto-created on persona save); `send-with-rag` resolves the KB from the conversation's persona when `knowledge_base_id` is omitted.\n- Every AI message stores the config/model/prompt/persona used plus token counts, and a per-message `MessageCost` row is created automatically from the model's pricing.\n\n**Suggested flow for testing:** Login → create/seed an AIModel → create a Prompt + version → create an AIConfig → `set-default` it → (optionally) create a Persona → `set-default` it → create a conversation (no `ai_config_id`) → send / stream / send-with-rag → check messages + cost.\n\n**Base URL (`{{baseUrl}}`):**\n- Local: `http://localhost:8116`\n- Dev: `https://ai-coach-dev.yugrow.co` (HTTPS via Caddy — no port suffix)\n\nSet `baseUrl` in collection Variables before sending requests.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl",          "value": "http://localhost:8116",   "type": "string", "description": "Local: http://localhost:8116 | Dev: https://ai-coach-dev.yugrow.co" },
+    { "key": "idToken",          "value": "",                        "type": "secret", "description": "Firebase ID token from POST /api/v1.0/admin/login/ (set automatically by the Login request). Sent as 'Authorization: Bearer {{idToken}}'." },
+    { "key": "loginEmail",       "value": "yugrowtest+admin@gmail.com", "type": "string", "description": "Email used by the Login request." },
+    { "key": "loginPassword",    "value": "Test@1234",               "type": "secret", "description": "Password used by the Login request." },
+    { "key": "conversationId",   "value": "",                        "type": "string" },
+    { "key": "messageId",        "value": "",                        "type": "string" },
+    { "key": "kbId",             "value": "",                        "type": "string", "description": "KnowledgeBase unique_id" },
+    { "key": "aiConfigId",       "value": "",                        "type": "string" },
+    { "key": "aiModelId",        "value": "",                        "type": "string" },
+    { "key": "promptId",         "value": "",                        "type": "string" },
+    { "key": "promptVersionId",  "value": "",                        "type": "string", "description": "PromptVersion unique_id (used as AIConfig.prompt_version)." },
+    { "key": "personaId",        "value": "",                        "type": "string" },
+    { "key": "toolId",           "value": "",                        "type": "string" },
+    { "key": "toolLinkId",       "value": "",                        "type": "string" },
+    { "key": "corpusLinkId",     "value": "",                        "type": "string" },
+    { "key": "documentId",       "value": "",                        "type": "string" },
+    { "key": "pragmatistId",     "value": "",                        "type": "string" },
+    { "key": "embeddingModelId", "value": "",                        "type": "string" },
+    { "key": "rubricId",         "value": "",                        "type": "string" },
+    { "key": "datasetId",        "value": "",                        "type": "string" },
+    { "key": "evalRunId",        "value": "",                        "type": "string" },
+    { "key": "escalationId",     "value": "",                        "type": "string" },
+    { "key": "recipientId",      "value": "",                        "type": "string" },
+    { "key": "uid",              "value": "",                        "type": "string", "description": "Generic unique_id for read-only detail lookups (retrieval events, audit logs)." }
+  ],
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// Attach the Firebase ID token as a Bearer header unless the request opts out (noauth).",
+          "const requestAuth = pm.request.auth;",
+          "const isNoAuth = requestAuth && requestAuth.type === 'noauth';",
+          "if (!isNoAuth) {",
+          "  const token = pm.collectionVariables.get('idToken');",
+          "  if (token) {",
+          "    pm.request.headers.upsert({ key: 'Authorization', value: 'Bearer ' + token });",
+          "  }",
+          "}"
+        ]
+      }
+    }
+  ],
+  "item": [
+
+    {
+      "name": "00 Infrastructure",
+      "item": [
+        {
+          "name": "Health check",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/health/", "host": ["{{baseUrl}}"], "path": ["health", ""] }
+          }
+        }
+      ]
+    },
+
+    {
+      "name": "01 Auth — Firebase login",
+      "item": [
+        {
+          "name": "Login (get Firebase ID token)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "var json = pm.response.json();",
+                  "if (json.token) { pm.collectionVariables.set('idToken', json.token); }",
+                  "if (json.uid) { pm.collectionVariables.set('uid', json.uid); }",
+                  "pm.test('has token', function () { pm.expect(json.token).to.be.a('string').and.not.empty; });",
+                  "pm.test('roles present', function () { pm.expect(json.roles).to.be.an('array'); });",
+                  "console.log('roles:', JSON.stringify(json.roles));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{loginEmail}}\",\n  \"password\": \"{{loginPassword}}\"\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/api/v1.0/admin/login/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "admin", "login", ""] },
+            "description": "Returns { token, refreshToken, expiresIn, uid, email, roles, user }. `token` is the Firebase ID token used as the Bearer credential for every other request. Access to the admin portal requires `roles` to contain `ADMIN`."
+          }
+        }
+      ]
+    },
+
+    {
+      "name": "02 Conversations (runtime — PREMIUM_USER)",
+      "description": "End-user coaching endpoints. **Require the PREMIUM_USER role** — the server reads the `roles` claim on the verified Firebase ID token and rejects anyone without `PREMIUM_USER`. **ADMIN tokens are NOT accepted on the runtime chat flow (New conversation / Send)** — admins only oversee conversations (group 03). Sign in as a premium user and send their Firebase ID token as the Bearer credential.\n\nKey points:\n- **No manual conversation creation.** A conversation is created automatically from its first message via **New conversation**.\n- **Send takes only `content`** (plus an optional `stream` flag). The AI model, persona, knowledge base and generation parameters all come from the **default AI config** and **default persona** on the server.\n- **Every message is RAG-backed** using the default persona's knowledge base — you never pass a `knowledge_base_id`.\n- **Listing is automatically scoped to you** — you only ever see your own conversations.\n- **Feedback** only needs `thumbs` (true/false). The submitter is inferred from your token — never send `submitted_by_id`.",
+      "item": [
+        {
+          "name": "New conversation (first message)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "var json = pm.response.json();",
+                  "if (json.conversation_id) { pm.collectionVariables.set('conversationId', json.conversation_id); }",
+                  "if (json.message_id) { pm.collectionVariables.set('messageId', json.message_id); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"content\": \"Hello, Yuno!\",\n  \"stream\": false\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/conversations/new/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "conversations", "new", ""] },
+            "description": "Starts a brand-new conversation from its first message. Send only `content` (and optionally `stream`). The server creates the conversation, stamps **you** as the owner, applies the default AI config + persona, and returns a **slim** payload: `conversation_id`, `message_id` and the AI `content`. Saves `conversationId` and `messageId`. Use **Get conversation (with messages)** to fetch the full transcript. Set `\"stream\": true` to receive the answer as a `text/event-stream` (the first SSE event carries `conversation_id`)."
+          }
+        },
+        {
+          "name": "Send message",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "var json = pm.response.json();",
+                  "if (json.message_id) { pm.collectionVariables.set('messageId', json.message_id); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"content\": \"Hello, Yuno!\",\n  \"stream\": false\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/conversations/{{conversationId}}/send/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "conversations", "{{conversationId}}", "send", ""] },
+            "description": "Sends a follow-up message to an existing conversation. **Only `content` is required**; everything else (model, persona, knowledge base, temperature) comes from the conversation's default config. The message is automatically RAG-backed with the default persona's knowledge base. Set `\"stream\": true` to stream the answer as Server-Sent Events; otherwise a **slim** JSON payload is returned: `conversation_id`, `message_id` and the AI `content`. Saves `messageId` for the feedback request. Use **Get conversation (with messages)** for the full transcript."
+          }
+        },
+        {
+          "name": "List my conversations",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1.0/yugrow/conversations/",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1.0", "yugrow", "conversations", ""],
+              "query": [
+                { "key": "archived",  "value": "false", "disabled": true },
+                { "key": "search",    "value": "", "disabled": true },
+                { "key": "page",      "value": "1", "disabled": true },
+                { "key": "page_size", "value": "20", "disabled": true }
+              ]
+            },
+            "description": "Lists **your own** conversations only. The server automatically filters by the authenticated user's id derived from your Firebase token — you cannot see another user's conversations and there is no `owner_id` parameter for premium users."
+          }
+        },
+        {
+          "name": "Get conversation (with messages)",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/conversations/{{conversationId}}/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "conversations", "{{conversationId}}", ""] },
+            "description": "Returns the full conversation transcript — metadata plus every message in order — so the frontend can render the chat history. **Owner-checked:** a premium user may only fetch a conversation they own; requesting another user's conversation returns 404. (Admins use the unrestricted **Retrieve conversation** in group 03.)"
+          }
+        },
+        {
+          "name": "Submit feedback (thumbs)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"thumbs\": true\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/conversations/messages/{{messageId}}/feedback/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "conversations", "messages", "{{messageId}}", "feedback", ""] },
+            "description": "Records a thumbs up/down on an AI message. Premium users send only `thumbs` (`true` = up, `false` = down). The submitter is inferred from your Firebase token — **never** send `submitted_by_id`. Submitting again replaces your previous vote."
+          }
+        }
+      ]
+    },
+
+    {
+      "name": "03 Conversations (admin — ADMIN)",
+      "description": "Conversation oversight endpoints. **Require the ADMIN role** — the server rejects any token whose `roles` claim does not include `ADMIN`. Admins can see every user's conversations, inspect messages and costs, manage summaries, and rate/annotate AI messages.",
+      "item": [
+        {
+          "name": "List conversations",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1.0/yugrow/conversations/",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1.0", "yugrow", "conversations", ""],
+              "query": [
+                { "key": "owner_id",  "value": "", "disabled": true },
+                { "key": "archived",  "value": "false", "disabled": true },
+                { "key": "search",    "value": "", "disabled": true },
+                { "key": "page",      "value": "1", "disabled": true },
+                { "key": "page_size", "value": "20", "disabled": true }
+              ]
+            },
+            "description": "Returns **all** conversations across every user. Each item includes its `owner_id` (the main-app user id) so you can see who the conversation belongs to. Optionally narrow to one user with `?owner_id=<user id>`, or use `archived`/`search`."
+          }
+        },
+        {
+          "name": "Retrieve conversation",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/conversations/{{conversationId}}/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "conversations", "{{conversationId}}", ""] },
+            "description": "Returns the full conversation transcript (metadata + all messages). **Unrestricted for admins** — any conversation can be retrieved regardless of owner. (Premium users use the owner-checked **Get conversation (with messages)** in group 02.)"
+          }
+        },
+        {
+          "name": "Update conversation (PATCH)",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"title\": \"Updated title\"\n}" },
+            "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/conversations/{{conversationId}}/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "conversations", "{{conversationId}}", ""] }
+          }
+        },
+        {
+          "name": "Delete conversation",
+          "request": {
+            "method": "DELETE",
+            "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/conversations/{{conversationId}}/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "conversations", "{{conversationId}}", ""] }
+          }
+        },
+        {
+          "name": "Get messages",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/conversations/{{conversationId}}/messages/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "conversations", "{{conversationId}}", "messages", ""] }
+          }
+        },
+        {
+          "name": "Get cost",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/conversations/{{conversationId}}/cost/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "conversations", "{{conversationId}}", "cost", ""] }
+          }
+        },
+        {
+          "name": "Get summary",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1.0/yugrow/conversations/{{conversationId}}/summary/",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1.0", "yugrow", "conversations", "{{conversationId}}", "summary", ""],
+              "query": [{ "key": "regenerate", "value": "false", "disabled": true }]
+            }
+          }
+        },
+        {
+          "name": "Get user summary",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1.0/yugrow/conversations/user-summary/?owner_id=",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1.0", "yugrow", "conversations", "user-summary", ""],
+              "query": [{ "key": "owner_id", "value": "" }]
+            }
+          }
+        },
+        {
+          "name": "Archive conversation",
+          "request": {
+            "method": "POST",
+            "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/conversations/{{conversationId}}/archive/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "conversations", "{{conversationId}}", "archive", ""] }
+          }
+        },
+        {
+          "name": "Unarchive conversation",
+          "request": {
+            "method": "POST",
+            "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/conversations/{{conversationId}}/unarchive/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "conversations", "{{conversationId}}", "unarchive", ""] }
+          }
+        },
+        {
+          "name": "Submit feedback (admin)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"thumbs\": true,\n  \"rating\": 5,\n  \"comment\": \"Very helpful response!\"\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/conversations/messages/{{messageId}}/feedback/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "conversations", "messages", "{{messageId}}", "feedback", ""] },
+            "description": "Admins may attach a full rating to an AI message: `thumbs` (up/down), `rating` (1–5 stars) and a free-text `comment`. The submitter is inferred from your Firebase token — **never** send `submitted_by_id`. Re-submitting replaces your previous entry for this message."
+          }
+        },
+        {
+          "name": "List feedback for message",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/conversations/messages/{{messageId}}/feedback/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "conversations", "messages", "{{messageId}}", "feedback", ""] }
+          }
+        },
+        {
+          "name": "Feedback stats",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1.0/yugrow/conversations/feedback-stats/",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1.0", "yugrow", "conversations", "feedback-stats", ""],
+              "query": [
+                { "key": "ai_config",  "value": "", "disabled": true },
+                { "key": "ai_model",   "value": "", "disabled": true },
+                { "key": "date_from",  "value": "", "disabled": true },
+                { "key": "date_to",    "value": "", "disabled": true }
+              ]
+            }
+          }
+        }
+      ]
+    },
+
+    {
+      "name": "04 Knowledge Bases",
+      "item": [
+        {
+          "name": "List knowledge bases",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1.0/yugrow/knowledge-bases/",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1.0", "yugrow", "knowledge-bases", ""],
+              "query": [
+                { "key": "is_active", "value": "true", "disabled": true },
+                { "key": "owner_id",  "value": "",      "disabled": true }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Create knowledge base",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "var json = pm.response.json();",
+                  "if (json.unique_id) { pm.collectionVariables.set('kbId', json.unique_id); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Mindset Coach KB\",\n  \"slug\": \"mindset-coach-kb\",\n  \"description\": \"\",\n  \"embedding_model_name\": \"text-embedding-3-small\",\n  \"embedding_dimensions\": 1536,\n  \"distance_metric\": \"cosine\",\n  \"is_active\": true,\n  \"tags\": [],\n  \"metadata\": {}\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/knowledge-bases/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "knowledge-bases", ""] },
+            "description": "Note: KBs are normally auto-created per persona. Stores the new KB id in {{kbId}}."
+          }
+        },
+        {
+          "name": "Retrieve knowledge base",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/knowledge-bases/{{kbId}}/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "knowledge-bases", "{{kbId}}", ""] }
+          }
+        },
+        {
+          "name": "Update knowledge base (PATCH)",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"is_active\": false\n}" },
+            "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/knowledge-bases/{{kbId}}/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "knowledge-bases", "{{kbId}}", ""] }
+          }
+        },
+        {
+          "name": "Delete knowledge base",
+          "request": {
+            "method": "DELETE",
+            "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/knowledge-bases/{{kbId}}/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "knowledge-bases", "{{kbId}}", ""] }
+          }
+        },
+        {
+          "name": "Search knowledge base",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"growth mindset\",\n  \"top_k\": 5,\n  \"min_similarity\": 0.7,\n  \"use_reranking\": false\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/knowledge-bases/{{kbId}}/search/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "knowledge-bases", "{{kbId}}", "search", ""] }
+          }
+        },
+        {
+          "name": "Ingest document into KB",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"knowledge_base_id\": \"{{kbId}}\",\n  \"document_id\": \"{{documentId}}\",\n  \"loader_kind\": \"pdf\"\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/knowledge-bases/{{kbId}}/ingest/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "knowledge-bases", "{{kbId}}", "ingest", ""] }
+          }
+        },
+        {
+          "name": "Knowledge base stats",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/knowledge-bases/{{kbId}}/stats/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "knowledge-bases", "{{kbId}}", "stats", ""] }
+          }
+        }
+      ]
+    },
+
+    {
+      "name": "05 AI Configs",
+      "item": [
+        {
+          "name": "List AI configs",
+          "request": { "method": "GET", "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/ai-configs/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "ai-configs", ""] } }
+        },
+        {
+          "name": "Get default AI config",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  var json = pm.response.json();",
+                  "  if (json.unique_id) { pm.collectionVariables.set('aiConfigId', json.unique_id); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/ai-configs/default/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "ai-configs", "default", ""] },
+            "description": "Returns the AIConfig used for new conversations when none is specified (the one marked is_default, else the most recent active config). 404 if none configured. Stores its id in {{aiConfigId}}."
+          }
+        },
+        {
+          "name": "Create AI config",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "var json = pm.response.json();",
+                  "if (json.unique_id) { pm.collectionVariables.set('aiConfigId', json.unique_id); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"name\": \"Yuno Default\",\n  \"description\": \"\",\n  \"prompt_version\": \"{{promptVersionId}}\",\n  \"ai_model\": \"{{aiModelId}}\",\n  \"temperature\": 0.7,\n  \"top_p\": 1.0,\n  \"max_output_tokens\": 1024,\n  \"system_prefix\": \"\",\n  \"tags\": [],\n  \"is_active\": true\n}" },
+            "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/ai-configs/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "ai-configs", ""] },
+            "description": "`prompt_version` is the unique_id of a PromptVersion (create a Prompt + version first). `ai_model` is optional — if omitted the default AIModel is used. `owner_id` is NOT sent — the server derives it from the authenticated user's main-app id (GET /users/{uid}/details → user.id). Stores the new config id in {{aiConfigId}}."
+          }
+        },
+        {
+          "name": "Set as default config",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('is_default true', function () { pm.expect(pm.response.json().is_default).to.eql(true); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/ai-configs/{{aiConfigId}}/set-default/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "ai-configs", "{{aiConfigId}}", "set-default", ""] },
+            "description": "Marks this config as the single default for all new conversations (unsets is_default on every other config). 400 if the config is inactive."
+          }
+        },
+        {
+          "name": "Retrieve AI config",
+          "request": { "method": "GET", "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/ai-configs/{{aiConfigId}}/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "ai-configs", "{{aiConfigId}}", ""] } }
+        },
+        {
+          "name": "Update AI config (PATCH)",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"temperature\": 0.5\n}" },
+            "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/ai-configs/{{aiConfigId}}/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "ai-configs", "{{aiConfigId}}", ""] }
+          }
+        },
+        {
+          "name": "Delete AI config",
+          "request": { "method": "DELETE", "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/ai-configs/{{aiConfigId}}/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "ai-configs", "{{aiConfigId}}", ""] } }
+        },
+        {
+          "name": "List tools on AI config",
+          "request": { "method": "GET", "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/ai-configs/{{aiConfigId}}/tools/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "ai-configs", "{{aiConfigId}}", "tools", ""] } }
+        },
+        {
+          "name": "Add tool to AI config",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"tool\": \"{{toolId}}\",\n  \"position\": 0,\n  \"overrides\": {}\n}" },
+            "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/ai-configs/{{aiConfigId}}/tools/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "ai-configs", "{{aiConfigId}}", "tools", ""] }
+          }
+        },
+        {
+          "name": "Retrieve tool link",
+          "request": { "method": "GET", "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/ai-configs/{{aiConfigId}}/tools/{{toolLinkId}}/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "ai-configs", "{{aiConfigId}}", "tools", "{{toolLinkId}}", ""] } }
+        },
+        {
+          "name": "Update tool link (PATCH)",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"position\": 1\n}" },
+            "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/ai-configs/{{aiConfigId}}/tools/{{toolLinkId}}/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "ai-configs", "{{aiConfigId}}", "tools", "{{toolLinkId}}", ""] }
+          }
+        },
+        {
+          "name": "Remove tool from AI config",
+          "request": { "method": "DELETE", "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/ai-configs/{{aiConfigId}}/tools/{{toolLinkId}}/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "ai-configs", "{{aiConfigId}}", "tools", "{{toolLinkId}}", ""] } }
+        },
+        {
+          "name": "List corpora on AI config",
+          "request": { "method": "GET", "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/ai-configs/{{aiConfigId}}/corpora/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "ai-configs", "{{aiConfigId}}", "corpora", ""] } }
+        },
+        {
+          "name": "Add corpus to AI config",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"knowledge_base_id\": \"{{kbId}}\",\n  \"weight\": 1.0,\n  \"notes\": \"\"\n}" },
+            "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/ai-configs/{{aiConfigId}}/corpora/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "ai-configs", "{{aiConfigId}}", "corpora", ""] }
+          }
+        },
+        {
+          "name": "Update corpus link (PATCH)",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"weight\": 0.8\n}" },
+            "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/ai-configs/{{aiConfigId}}/corpora/{{corpusLinkId}}/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "ai-configs", "{{aiConfigId}}", "corpora", "{{corpusLinkId}}", ""] }
+          }
+        },
+        {
+          "name": "Remove corpus from AI config",
+          "request": { "method": "DELETE", "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/ai-configs/{{aiConfigId}}/corpora/{{corpusLinkId}}/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "ai-configs", "{{aiConfigId}}", "corpora", "{{corpusLinkId}}", ""] } }
+        }
+      ]
+    },
+
+    {
+      "name": "06 AI Models",
+      "item": [
+        {
+          "name": "List AI models",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1.0/yugrow/ai-models/",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1.0", "yugrow", "ai-models", ""],
+              "query": [
+                { "key": "is_active", "value": "true", "disabled": true },
+                { "key": "provider",  "value": "",      "disabled": true }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Create AI model",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "var json = pm.response.json();",
+                  "if (json.unique_id) { pm.collectionVariables.set('aiModelId', json.unique_id); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"provider\": \"openai\",\n  \"name\": \"gpt-4o\",\n  \"display_name\": \"GPT-4o\",\n  \"lc_identifier\": \"gpt-4o\",\n  \"context_window\": 128000,\n  \"max_output_tokens\": 4096,\n  \"input_cost_per_1M_tokens\": 2.5,\n  \"output_cost_per_1M_tokens\": 10.0,\n  \"currency\": \"USD\",\n  \"supports_streaming\": true,\n  \"default_temperature\": 0.7,\n  \"is_active\": true,\n  \"is_default\": false\n}" },
+            "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/ai-models/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "ai-models", ""] },
+            "description": "`is_default: true` marks this model as the fallback used when an AIConfig has no model set. Stores the new model id in {{aiModelId}}."
+          }
+        },
+        {
+          "name": "Retrieve AI model",
+          "request": { "method": "GET", "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/ai-models/{{aiModelId}}/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "ai-models", "{{aiModelId}}", ""] } }
+        },
+        {
+          "name": "Update AI model (PATCH)",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"is_active\": false\n}" },
+            "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/ai-models/{{aiModelId}}/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "ai-models", "{{aiModelId}}", ""] }
+          }
+        },
+        {
+          "name": "Delete AI model",
+          "request": { "method": "DELETE", "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/ai-models/{{aiModelId}}/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "ai-models", "{{aiModelId}}", ""] } }
+        }
+      ]
+    },
+
+    {
+      "name": "07 Prompts",
+      "item": [
+        {
+          "name": "List prompts",
+          "request": { "method": "GET", "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/prompts/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "prompts", ""] } }
+        },
+        {
+          "name": "Create prompt",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "var json = pm.response.json();",
+                  "if (json.unique_id) { pm.collectionVariables.set('promptId', json.unique_id); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"name\": \"Yuno System Prompt\",\n  \"slug\": \"yuno-system-prompt\",\n  \"description\": \"\",\n  \"tags\": [],\n  \"is_archived\": false\n}" },
+            "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/prompts/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "prompts", ""] },
+            "description": "Stores the new prompt id in {{promptId}}."
+          }
+        },
+        {
+          "name": "Retrieve prompt",
+          "request": { "method": "GET", "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/prompts/{{promptId}}/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "prompts", "{{promptId}}", ""] } }
+        },
+        {
+          "name": "Update prompt (PATCH)",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"description\": \"Updated\"\n}" },
+            "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/prompts/{{promptId}}/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "prompts", "{{promptId}}", ""] }
+          }
+        },
+        {
+          "name": "Delete prompt",
+          "request": { "method": "DELETE", "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/prompts/{{promptId}}/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "prompts", "{{promptId}}", ""] } }
+        },
+        {
+          "name": "List prompt versions",
+          "request": { "method": "GET", "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/prompts/{{promptId}}/versions/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "prompts", "{{promptId}}", "versions", ""] } }
+        },
+        {
+          "name": "Create prompt version",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "var json = pm.response.json();",
+                  "if (json.unique_id) { pm.collectionVariables.set('promptVersionId', json.unique_id); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"body\": \"You are Yuno...\",\n  \"input_variables\": [],\n  \"output_format\": \"text\",\n  \"commit_message\": \"Initial version\"\n}" },
+            "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/prompts/{{promptId}}/versions/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "prompts", "{{promptId}}", "versions", ""] },
+            "description": "Version number is auto-assigned. `author_id` is NOT sent — the server stamps it from the authenticated user's main-app id (GET /users/{uid}/details → user.id), just like `owner_id`. Stores the new version id in {{promptVersionId}} (used as AIConfig.prompt_version)."
+          }
+        },
+        {
+          "name": "Publish prompt version",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"version_id\": \"\",\n  \"stage\": \"production\"\n}" },
+            "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/prompts/{{promptId}}/publish/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "prompts", "{{promptId}}", "publish", ""] }
+          }
+        }
+      ]
+    },
+
+    {
+      "name": "08 Personas",
+      "item": [
+        {
+          "name": "List personas",
+          "request": { "method": "GET", "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/personas/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "personas", ""] } }
+        },
+        {
+          "name": "Get default persona",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  var json = pm.response.json();",
+                  "  if (json.unique_id) { pm.collectionVariables.set('personaId', json.unique_id); }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/personas/default/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "personas", "default", ""] },
+            "description": "Returns the default (generic) coaching persona used for all conversations. 404 if none configured. Stores its id in {{personaId}}."
+          }
+        },
+        {
+          "name": "Create persona",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "var json = pm.response.json();",
+                  "if (json.unique_id) { pm.collectionVariables.set('personaId', json.unique_id); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"name\": \"Mindset Coach\",\n  \"slug\": \"mindset-coach\",\n  \"description\": \"\",\n  \"core_themes\": [\"growth mindset\", \"grit\"],\n  \"is_generic\": false,\n  \"is_active\": true\n}" },
+            "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/personas/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "personas", ""] },
+            "description": "Creating a persona auto-provisions a per-persona KnowledgeBase (via signal). Stores the new persona id in {{personaId}}."
+          }
+        },
+        {
+          "name": "Set as default persona",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('is_generic true', function () { pm.expect(pm.response.json().is_generic).to.eql(true); });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/personas/{{personaId}}/set-default/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "personas", "{{personaId}}", "set-default", ""] },
+            "description": "Marks this persona as the single default/generic persona (unsets is_generic on others) and ensures its knowledge base exists."
+          }
+        },
+        {
+          "name": "Retrieve persona",
+          "request": { "method": "GET", "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/personas/{{personaId}}/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "personas", "{{personaId}}", ""] } }
+        },
+        {
+          "name": "Update persona (PATCH)",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"is_active\": false\n}" },
+            "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/personas/{{personaId}}/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "personas", "{{personaId}}", ""] }
+          }
+        },
+        {
+          "name": "Delete persona",
+          "request": { "method": "DELETE", "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/personas/{{personaId}}/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "personas", "{{personaId}}", ""] } }
+        }
+      ]
+    },
+
+    {
+      "name": "09 Ingestion — Pragmatists",
+      "item": [
+        {
+          "name": "List pragmatists",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1.0/yugrow/pragmatists/?persona={{personaId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1.0", "yugrow", "pragmatists", ""],
+              "query": [
+                { "key": "persona",   "value": "{{personaId}}", "description": "Filter to the pragmatists that belong to one persona (the persona's unique_id). Leave {{personaId}} empty to list every pragmatist. This is how the admin lists pragmatists per persona." },
+                { "key": "is_active", "value": "true", "disabled": true, "description": "Optional: only active pragmatists." }
+              ]
+            },
+            "description": "Pragmatists belong to a persona. Use `?persona=<persona unique_id>` to list only that persona's pragmatists (an empty value lists all)."
+          }
+        },
+        {
+          "name": "Create pragmatist",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "var json = pm.response.json();",
+                  "if (json.unique_id) { pm.collectionVariables.set('pragmatistId', json.unique_id); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"name\": \"Carol Dweck\",\n  \"slug\": \"carol-dweck\",\n  \"description\": \"\",\n  \"persona\": \"{{personaId}}\",\n  \"is_active\": true\n}" },
+            "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/pragmatists/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "pragmatists", ""] },
+            "description": "Stores the new pragmatist id in {{pragmatistId}}."
+          }
+        },
+        {
+          "name": "Retrieve pragmatist",
+          "request": { "method": "GET", "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/pragmatists/{{pragmatistId}}/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "pragmatists", "{{pragmatistId}}", ""] } }
+        },
+        {
+          "name": "Update pragmatist (PATCH)",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"description\": \"Psychologist, Stanford\"\n}" },
+            "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/pragmatists/{{pragmatistId}}/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "pragmatists", "{{pragmatistId}}", ""] }
+          }
+        },
+        {
+          "name": "Delete pragmatist",
+          "request": { "method": "DELETE", "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/pragmatists/{{pragmatistId}}/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "pragmatists", "{{pragmatistId}}", ""] } }
+        }
+      ]
+    },
+
+    {
+      "name": "10 Ingestion — Documents",
+      "item": [
+        {
+          "name": "List documents",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1.0/yugrow/documents/?persona={{personaId}}&pragmatist={{pragmatistId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1.0", "yugrow", "documents", ""],
+              "query": [
+                { "key": "persona",    "value": "{{personaId}}",    "description": "Filter by persona unique_id (empty = all)." },
+                { "key": "pragmatist", "value": "{{pragmatistId}}", "description": "Filter by pragmatist unique_id (empty = all)." },
+                { "key": "is_active",  "value": "true", "disabled": true, "description": "Optional: only active documents." }
+              ]
+            },
+            "description": "Lists documents. Filter by `?persona=` and/or `?pragmatist=` (unique_ids) to see the documents for a given persona or pragmatist. Empty values list everything."
+          }
+        },
+        {
+          "name": "Create document (upload file)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "var json = pm.response.json();",
+                  "if (json.unique_id) { pm.collectionVariables.set('documentId', json.unique_id); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                { "key": "title",       "type": "text", "value": "Mindset by Carol Dweck" },
+                { "key": "slug",        "type": "text", "value": "mindset-dweck" },
+                { "key": "description", "type": "text", "value": "" },
+                { "key": "persona",     "type": "text", "value": "{{personaId}}",    "description": "Optional — persona unique_id. Omit to use the generic persona." },
+                { "key": "pragmatist",  "type": "text", "value": "{{pragmatistId}}", "description": "Optional — pragmatist unique_id. Omit to use the persona's default pragmatist." },
+                { "key": "source_type", "type": "text", "value": "pdf" },
+                { "key": "language",    "type": "text", "value": "en" },
+                { "key": "is_active",   "type": "text", "value": "true" },
+                { "key": "file",        "type": "file", "src": "",                   "description": "Pick the actual file (PDF, DOCX, TXT, …). Stored in S3 and ingested as version 1." },
+                { "key": "loader_kind", "type": "text", "value": "",                 "description": "Optional — inferred from the file extension when omitted." }
+              ]
+            },
+            "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/documents/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "documents", ""] },
+            "description": "**One step: create the document AND upload the file together.** Send the metadata + the `file` as `multipart/form-data`. The server creates the document, stores the file in S3 under persona_documents/<persona>/<pragmatist>/, and ingests it as version 1 (extract → hierarchical chunk → embed → index). Captures {{documentId}}.\n\nFrom an HTML frontend this maps directly to `<form enctype=\"multipart/form-data\">` with an `<input type=\"file\" name=\"file\">` plus the metadata inputs.\n\n`persona`/`pragmatist` are optional (unique_ids): pragmatist given → persona inferred from it; persona only → its default pragmatist; neither → the generic persona + its default pragmatist. To add a *new revision* later, use **Update document — upload new version**."
+          }
+        },
+        {
+          "name": "Create document (from URL)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "var json = pm.response.json();",
+                  "if (json.unique_id) { pm.collectionVariables.set('documentId', json.unique_id); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"title\": \"Attention Is All You Need\",\n  \"slug\": \"attention-is-all-you-need\",\n  \"description\": \"\",\n  \"persona\": \"{{personaId}}\",\n  \"pragmatist\": \"{{pragmatistId}}\",\n  \"source_type\": \"url\",\n  \"language\": \"en\",\n  \"is_active\": true,\n  \"source_url\": \"https://arxiv.org/pdf/1706.03762\"\n}" },
+            "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/documents/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "documents", ""] },
+            "description": "**One step: create the document AND ingest from a URL.** Send the metadata + `source_url` as JSON. The server downloads the document, stores it in S3 under the persona/pragmatist path, and ingests it as version 1. Captures {{documentId}}.\n\nOmit `source_url` to create a metadata-only document (you can add a version later via **Update document — upload new version**)."
+          }
+        },
+        {
+          "name": "Retrieve document",
+          "request": { "method": "GET", "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/documents/{{documentId}}/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "documents", "{{documentId}}", ""] } }
+        },
+        {
+          "name": "Update document (PATCH)",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"is_active\": false\n}" },
+            "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/documents/{{documentId}}/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "documents", "{{documentId}}", ""] }
+          }
+        },
+        {
+          "name": "Delete document",
+          "request": { "method": "DELETE", "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/documents/{{documentId}}/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "documents", "{{documentId}}", ""] } }
+        },
+        {
+          "name": "List document versions",
+          "request": { "method": "GET", "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/documents/{{documentId}}/versions/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "documents", "{{documentId}}", "versions", ""] } }
+        },
+        {
+          "name": "Update document — upload new version (file)",
+          "request": {
+            "method": "POST",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                { "key": "file",         "type": "file",  "src": "" },
+                { "key": "loader_kind",  "type": "text",  "value": "", "description": "Optional — inferred from the file extension when omitted." },
+                { "key": "notes",        "type": "text",  "value": "" }
+              ]
+            },
+            "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/documents/{{documentId}}/versions/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "documents", "{{documentId}}", "versions", ""] },
+            "description": "Uploads a file as a **new revision** of an existing document ({{documentId}}). The new version becomes current, the previous one is archived, and its chunks are swapped in the knowledge base. Use this to update a document; use **Create document** for the first upload."
+          }
+        },
+        {
+          "name": "Update document — upload new version (URL)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"source_url\": \"https://arxiv.org/pdf/1706.03762\"\n}" },
+            "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/documents/{{documentId}}/versions/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "documents", "{{documentId}}", "versions", ""] },
+            "description": "Creates a **new revision** of an existing document ({{documentId}}) from a URL. The server downloads it, stores it in S3 under the persona/pragmatist path, and ingests it; the new version becomes current, the previous one is archived, and its chunks are swapped in the knowledge base."
+          }
+        },
+        {
+          "name": "Trigger ingest",
+          "request": { "method": "POST", "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/documents/{{documentId}}/ingest/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "documents", "{{documentId}}", "ingest", ""] } }
+        },
+        {
+          "name": "Ingestion status",
+          "request": { "method": "GET", "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/documents/{{documentId}}/ingestion-status/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "documents", "{{documentId}}", "ingestion-status", ""] } }
+        }
+      ]
+    },
+
+    {
+      "name": "11 Embedding Models",
+      "item": [
+        {
+          "name": "List embedding models",
+          "request": { "method": "GET", "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/embedding-models/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "embedding-models", ""] } }
+        },
+        {
+          "name": "Create embedding model",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "var json = pm.response.json();",
+                  "if (json.unique_id) { pm.collectionVariables.set('embeddingModelId', json.unique_id); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"provider\": \"openai\",\n  \"name\": \"text-embedding-3-small\",\n  \"display_name\": \"OpenAI text-embedding-3-small\",\n  \"dimensions\": 1536,\n  \"max_input_tokens\": 8191,\n  \"cost_per_1M_tokens\": 0.02,\n  \"currency\": \"USD\",\n  \"is_active\": true\n}" },
+            "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/embedding-models/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "embedding-models", ""] },
+            "description": "Stores the new embedding model id in {{embeddingModelId}}."
+          }
+        },
+        {
+          "name": "Get default embedding model",
+          "request": { "method": "GET", "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/embedding-models/default/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "embedding-models", "default", ""] } }
+        },
+        {
+          "name": "Set as default embedding model",
+          "request": {
+            "method": "POST",
+            "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/embedding-models/{{embeddingModelId}}/set-default/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "embedding-models", "{{embeddingModelId}}", "set-default", ""] },
+            "description": "Marks this embedding model as the single default used for ingestion and new knowledge bases."
+          }
+        },
+        {
+          "name": "Retrieve embedding model",
+          "request": { "method": "GET", "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/embedding-models/{{embeddingModelId}}/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "embedding-models", "{{embeddingModelId}}", ""] } }
+        },
+        {
+          "name": "Update embedding model (PATCH)",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"is_active\": false\n}" },
+            "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/embedding-models/{{embeddingModelId}}/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "embedding-models", "{{embeddingModelId}}", ""] }
+          }
+        },
+        {
+          "name": "Delete embedding model",
+          "request": { "method": "DELETE", "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/embedding-models/{{embeddingModelId}}/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "embedding-models", "{{embeddingModelId}}", ""] } }
+        }
+      ]
+    },
+
+    {
+      "name": "12 Retrieval Events (read-only)",
+      "item": [
+        {
+          "name": "List retrieval events",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1.0/yugrow/retrieval-events/",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1.0", "yugrow", "retrieval-events", ""],
+              "query": [
+                { "key": "knowledge_base_id", "value": "", "disabled": true },
+                { "key": "has_error",         "value": "",  "disabled": true },
+                { "key": "date_from",          "value": "",  "disabled": true },
+                { "key": "date_to",            "value": "",  "disabled": true }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Retrieve retrieval event",
+          "request": { "method": "GET", "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/retrieval-events/{{uid}}/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "retrieval-events", "{{uid}}", ""] } }
+        }
+      ]
+    },
+
+    {
+      "name": "13 Evaluation — Rubrics",
+      "item": [
+        {
+          "name": "List rubrics",
+          "request": { "method": "GET", "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/evaluation-rubrics/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "evaluation-rubrics", ""] } }
+        },
+        {
+          "name": "Create rubric",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"name\": \"Coaching Quality\",\n  \"version\": \"1.0\",\n  \"description\": \"\",\n  \"scoring_method\": \"weighted\",\n  \"is_active\": true\n}" },
+            "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/evaluation-rubrics/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "evaluation-rubrics", ""] }
+          }
+        },
+        {
+          "name": "Retrieve rubric",
+          "request": { "method": "GET", "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/evaluation-rubrics/{{rubricId}}/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "evaluation-rubrics", "{{rubricId}}", ""] } }
+        },
+        {
+          "name": "Update rubric (PATCH)",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"is_active\": false\n}" },
+            "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/evaluation-rubrics/{{rubricId}}/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "evaluation-rubrics", "{{rubricId}}", ""] }
+          }
+        },
+        {
+          "name": "Delete rubric",
+          "request": { "method": "DELETE", "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/evaluation-rubrics/{{rubricId}}/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "evaluation-rubrics", "{{rubricId}}", ""] } }
+        },
+        {
+          "name": "List rubric criteria",
+          "request": { "method": "GET", "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/evaluation-rubrics/{{rubricId}}/criteria/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "evaluation-rubrics", "{{rubricId}}", "criteria", ""] } }
+        },
+        {
+          "name": "Create rubric criterion",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"key\": \"empathy\",\n  \"name\": \"Empathy\",\n  \"description\": \"\",\n  \"kind\": \"llm_judge\",\n  \"weight\": 1.0,\n  \"scale_min\": 1,\n  \"scale_max\": 5,\n  \"judge_prompt\": \"\",\n  \"position\": 0\n}" },
+            "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/evaluation-rubrics/{{rubricId}}/criteria/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "evaluation-rubrics", "{{rubricId}}", "criteria", ""] }
+          }
+        }
+      ]
+    },
+
+    {
+      "name": "14 Evaluation — Datasets",
+      "item": [
+        {
+          "name": "List datasets",
+          "request": { "method": "GET", "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/evaluation-datasets/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "evaluation-datasets", ""] } }
+        },
+        {
+          "name": "Create dataset",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"name\": \"Dev test set\",\n  \"version\": \"1.0\",\n  \"description\": \"\",\n  \"tags\": [],\n  \"is_active\": true\n}" },
+            "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/evaluation-datasets/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "evaluation-datasets", ""] }
+          }
+        },
+        {
+          "name": "Retrieve dataset",
+          "request": { "method": "GET", "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/evaluation-datasets/{{datasetId}}/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "evaluation-datasets", "{{datasetId}}", ""] } }
+        },
+        {
+          "name": "List dataset items",
+          "request": { "method": "GET", "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/evaluation-datasets/{{datasetId}}/items/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "evaluation-datasets", "{{datasetId}}", "items", ""] } }
+        },
+        {
+          "name": "Add dataset item",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"input_text\": \"I feel stuck at work.\",\n  \"expected_output\": \"Empathetic coaching response\",\n  \"difficulty\": \"medium\",\n  \"tags\": []\n}" },
+            "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/evaluation-datasets/{{datasetId}}/items/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "evaluation-datasets", "{{datasetId}}", "items", ""] }
+          }
+        }
+      ]
+    },
+
+    {
+      "name": "15 Evaluation — Runs",
+      "item": [
+        {
+          "name": "List eval runs",
+          "request": { "method": "GET", "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/evaluation-runs/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "evaluation-runs", ""] } }
+        },
+        {
+          "name": "Create eval run",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"name\": \"Run 1\",\n  \"ai_config\": \"{{aiConfigId}}\",\n  \"dataset\": \"{{datasetId}}\",\n  \"rubric\": \"{{rubricId}}\",\n  \"triggered_by_id\": \"\"\n}" },
+            "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/evaluation-runs/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "evaluation-runs", ""] }
+          }
+        },
+        {
+          "name": "Retrieve eval run",
+          "request": { "method": "GET", "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/evaluation-runs/{{evalRunId}}/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "evaluation-runs", "{{evalRunId}}", ""] } }
+        },
+        {
+          "name": "Trigger run",
+          "request": { "method": "POST", "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/evaluation-runs/{{evalRunId}}/run/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "evaluation-runs", "{{evalRunId}}", "run", ""] } }
+        },
+        {
+          "name": "Get run results",
+          "request": { "method": "GET", "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/evaluation-runs/{{evalRunId}}/results/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "evaluation-runs", "{{evalRunId}}", "results", ""] } }
+        },
+        {
+          "name": "Delete eval run",
+          "request": { "method": "DELETE", "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/evaluation-runs/{{evalRunId}}/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "evaluation-runs", "{{evalRunId}}", ""] } }
+        }
+      ]
+    },
+
+    {
+      "name": "16 Audit Logs (read-only)",
+      "item": [
+        {
+          "name": "List audit logs",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1.0/yugrow/audit-logs/",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1.0", "yugrow", "audit-logs", ""],
+              "query": [
+                { "key": "entity_type", "value": "", "disabled": true },
+                { "key": "action",      "value": "", "disabled": true }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Retrieve audit log",
+          "request": { "method": "GET", "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/audit-logs/{{uid}}/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "audit-logs", "{{uid}}", ""] } }
+        }
+      ]
+    },
+
+    {
+      "name": "17 Safety — Escalations",
+      "item": [
+        {
+          "name": "List escalations",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1.0/yugrow/escalations/",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1.0", "yugrow", "escalations", ""],
+              "query": [
+                { "key": "mode",              "value": "",      "disabled": true },
+                { "key": "acknowledged",      "value": "false", "disabled": true },
+                { "key": "notification_sent", "value": "",      "disabled": true }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Retrieve escalation",
+          "request": { "method": "GET", "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/escalations/{{escalationId}}/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "escalations", "{{escalationId}}", ""] } }
+        },
+        {
+          "name": "Acknowledge escalation",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"acknowledged_by_id\": \"\",\n  \"acknowledgement_note\": \"\"\n}" },
+            "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/escalations/{{escalationId}}/acknowledge/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "escalations", "{{escalationId}}", "acknowledge", ""] }
+          }
+        },
+        {
+          "name": "Resend escalation notification",
+          "request": { "method": "POST", "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/escalations/{{escalationId}}/resend/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "escalations", "{{escalationId}}", "resend", ""] } }
+        }
+      ]
+    },
+
+    {
+      "name": "18 Safety — Escalation Recipients",
+      "item": [
+        {
+          "name": "List recipients",
+          "request": { "method": "GET", "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/escalation-recipients/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "escalation-recipients", ""] } }
+        },
+        {
+          "name": "Create recipient",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"name\": \"Safety Lead\",\n  \"email\": \"safety@example.com\",\n  \"is_active\": true,\n  \"note\": \"\"\n}" },
+            "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/escalation-recipients/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "escalation-recipients", ""] }
+          }
+        },
+        {
+          "name": "Retrieve recipient",
+          "request": { "method": "GET", "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/escalation-recipients/{{recipientId}}/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "escalation-recipients", "{{recipientId}}", ""] } }
+        },
+        {
+          "name": "Update recipient (PATCH)",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"email\": \"newsafety@example.com\"\n}" },
+            "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/escalation-recipients/{{recipientId}}/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "escalation-recipients", "{{recipientId}}", ""] }
+          }
+        },
+        {
+          "name": "Delete recipient",
+          "request": { "method": "DELETE", "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/escalation-recipients/{{recipientId}}/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "escalation-recipients", "{{recipientId}}", ""] } }
+        },
+        {
+          "name": "Activate recipient",
+          "request": { "method": "POST", "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/escalation-recipients/{{recipientId}}/activate/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "escalation-recipients", "{{recipientId}}", "activate", ""] } }
+        },
+        {
+          "name": "Deactivate recipient",
+          "request": { "method": "POST", "url": { "raw": "{{baseUrl}}/api/v1.0/yugrow/escalation-recipients/{{recipientId}}/deactivate/", "host": ["{{baseUrl}}"], "path": ["api", "v1.0", "yugrow", "escalation-recipients", "{{recipientId}}", "deactivate", ""] } }
+        }
+      ]
+    },
+
+    {
+      "name": "19 Analytics",
+      "item": [
+        {
+          "name": "Overview",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1.0/yugrow/analytics/overview/",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1.0", "yugrow", "analytics", "overview", ""],
+              "query": [
+                { "key": "from_date", "value": "2026-01-01" },
+                { "key": "to_date",   "value": "2026-12-31" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Usage",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1.0/yugrow/analytics/usage/",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1.0", "yugrow", "analytics", "usage", ""],
+              "query": [
+                { "key": "from_date",   "value": "2026-01-01" },
+                { "key": "to_date",     "value": "2026-12-31" },
+                { "key": "granularity", "value": "daily" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Safety",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1.0/yugrow/analytics/safety/",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1.0", "yugrow", "analytics", "safety", ""],
+              "query": [
+                { "key": "from_date", "value": "2026-01-01" },
+                { "key": "to_date",   "value": "2026-12-31" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Model performance",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1.0/yugrow/analytics/model-performance/",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1.0", "yugrow", "analytics", "model-performance", ""],
+              "query": [
+                { "key": "from_date", "value": "2026-01-01" },
+                { "key": "to_date",   "value": "2026-12-31" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Costs",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1.0/yugrow/analytics/costs/",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1.0", "yugrow", "analytics", "costs", ""],
+              "query": [
+                { "key": "from_date", "value": "2026-01-01" },
+                { "key": "to_date",   "value": "2026-12-31" }
+              ]
+            }
+          }
+        }
+      ]
+    }
+
+  ]
+}
